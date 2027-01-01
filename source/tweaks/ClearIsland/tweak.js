@@ -1,8 +1,10 @@
-// ClearIsland for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)
-// Removes the black connecting background of Dynamic Island while keeping
-// all Live Activities, Now Playing, Timers, Calls, and interactive content alive.
+// ClearIsland v1.0.1 for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)
+// Scans ALL SystemAperture / Curtain / GainMap windows & layers to remove the
+// black connecting pill while keeping Live Activities, Music, Timers, Calls alive.
 
 let enabled = true;
+let didLogTree = false;
+const savedBgColors = new WeakMap();
 
 function numPref(key, fallback) {
   const v = pref(key);
@@ -35,7 +37,12 @@ function isProtectedContentView(name) {
     name.includes("Symbol") ||
     name.includes("Button") ||
     name.includes("Text") ||
-    name.includes("Glyph")
+    name.includes("Glyph") ||
+    name.includes("Package") ||
+    name.includes("Mica") ||
+    name.includes("Canvas") ||
+    name.includes("Video") ||
+    name.includes("Player")
   );
 }
 
@@ -49,17 +56,53 @@ function isBackgroundCandidate(name) {
     name.includes("KeyLine") ||
     name.includes("Keyline") ||
     name.includes("Platter") ||
-    name.includes("Border")
+    name.includes("Border") ||
+    name.includes("Mask") ||
+    name.includes("Blur") ||
+    name.includes("Pill")
   );
 }
 
+function isBlackColor(colorObj) {
+  if (!colorObj) return false;
+  try {
+    const desc = String(colorObj);
+    // Matches "UIExtendedGrayColorSpace 0 1", "UIDeviceWhiteColorSpace 0 1", "UIExtendedSRGBColorSpace 0 0 0 1", etc.
+    if (desc.includes("ColorSpace 0 1") || desc.includes("ColorSpace 0 0 0 1")) return true;
+    if (desc.includes("gray 0 ") || desc.includes(" 0 0 0 1")) return true;
+  } catch (_) {}
+  return false;
+}
+
+function getAllApertureWindows() {
+  const result = [];
+  const UIWindow = cls("UIWindow");
+  if (!UIWindow) return result;
+  try {
+    const allWins = UIWindow.allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, false);
+    if (!allWins) return result;
+    for (const w of allWins) {
+      const name = safeClassName(w);
+      if (
+        name.includes("Aperture") ||
+        name.includes("Curtain") ||
+        name.includes("GainMap") ||
+        name.includes("Island") ||
+        name.includes("Jindo")
+      ) {
+        result.push(w);
+      }
+    }
+  } catch (_) {}
+  return result;
+}
+
 function isApertureActive() {
-  // Detect whether any SBSystemApertureContainerView is currently expanded beyond idle pill (~126x37pt)
   try {
     for (const c of views("SBSystemApertureContainerView")) {
       const f = c.frame();
       if (Array.isArray(f) && f.length === 4) {
-        if (f[2] > 140 || f[3] > 46) return true;
+        if (f[2] > 142 || f[3] > 48) return true;
       }
     }
   } catch (_) {}
@@ -92,8 +135,55 @@ function setViewVisibility(v, hide, targetAlpha) {
   } catch (_) {}
 }
 
-function walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth) {
-  if (!view || depth > 8) return;
+function clearBlackBackground(v, hide, targetAlpha) {
+  if (!v) return;
+  const UIColor = cls("UIColor");
+  if (!UIColor) return;
+  try {
+    const cur = v.backgroundColor();
+    if (hide) {
+      if (isBlackColor(cur)) {
+        if (!savedBgColors.has(v)) savedBgColors.set(v, cur);
+        if (targetAlpha <= 0.01) {
+          v.setBackgroundColor_(UIColor.clearColor());
+        } else {
+          v.setBackgroundColor_(UIColor.colorWithWhite_alpha_(0.0, targetAlpha));
+        }
+      }
+    } else if (savedBgColors.has(v)) {
+      v.setBackgroundColor_(savedBgColors.get(v));
+      savedBgColors.delete(v);
+    }
+  } catch (_) {}
+}
+
+function walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth, dumpLines) {
+  if (!view || depth > 10) return;
+
+  const vName = safeClassName(view);
+  if (dumpLines && dumpLines.length < 36) {
+    let fStr = "";
+    try {
+      const f = view.frame();
+      if (Array.isArray(f) && f.length === 4) {
+        fStr = `[${Math.round(f[0])},${Math.round(f[1])},${Math.round(f[2])}x${Math.round(f[3])}]`;
+      }
+    } catch (_) {}
+    let bgStr = "";
+    try {
+      const bg = view.backgroundColor();
+      if (bg) bgStr = isBlackColor(bg) ? " bg=BLACK" : " bg=color";
+    } catch (_) {}
+    dumpLines.push(`${" ".repeat(depth)}${vName} ${fStr}${bgStr}`);
+  }
+
+  if (isProtectedContentView(vName)) return;
+
+  // Check black backgroundColor on generic container/wrapper views inside Aperture windows
+  if (depth > 0) {
+    clearBlackBackground(view, hideCurtain || hideGainMap, targetAlpha);
+  }
+
   let subs = null;
   try {
     subs = view.subviews();
@@ -107,7 +197,6 @@ function walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth)
     if (!name || isProtectedContentView(name)) {
       continue;
     }
-
     if (name.includes("Curtain")) {
       setViewVisibility(sub, hideCurtain, targetAlpha);
       continue;
@@ -120,13 +209,11 @@ function walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth)
       setViewVisibility(sub, hideCurtain || hideGainMap, targetAlpha);
       continue;
     }
-
-    // Recurse into generic wrapper views inside SBSystemApertureWindow only
-    walkApertureSubtree(sub, hideCurtain, hideGainMap, targetAlpha, depth + 1);
+    walkApertureSubtree(sub, hideCurtain, hideGainMap, targetAlpha, depth + 1, dumpLines);
   }
 }
 
-// Fast zero-overhead keyLineStyle hook (hides glowing outline around pill)
+// Hide keyLine outline cleanly on SBSystemApertureContainerView
 let turnKeyLine = null;
 if (cls("SBSystemApertureContainerView")) {
   try {
@@ -147,11 +234,12 @@ function apply() {
     } catch (_) {}
   }
 
-  // 1. Direct curtain views (the black bridge connecting Face ID & camera)
+  // 1. Direct curtain classes
   const curtainClasses = [
     "_SBSystemApertureMagiciansCurtainView",
     "SBSystemApertureMagiciansCurtainView",
-    "_SBSystemApertureCurtainView"
+    "_SBSystemApertureCurtainView",
+    "SBSystemApertureCurtainView"
   ];
   for (const cname of curtainClasses) {
     if (!cls(cname)) continue;
@@ -160,11 +248,12 @@ function apply() {
     }
   }
 
-  // 2. Direct GainMap views (HDR black mask layer behind Dynamic Island)
+  // 2. Direct GainMap classes
   const gainMapClasses = [
     "_SBGainMapView",
     "_SBSystemApertureGainMapView",
-    "SBSystemApertureGainMapView"
+    "SBSystemApertureGainMapView",
+    "_SBSAGainMapView"
   ];
   for (const gname of gainMapClasses) {
     if (!cls(gname)) continue;
@@ -173,16 +262,19 @@ function apply() {
     }
   }
 
-  // 3. Container background ivars on SBSystemApertureContainerView & SBSystemApertureViewController
+  // 3. Container background ivars
   const bgKeys = [
     "_backgroundView",
     "_containerBackgroundParent",
     "_backgroundGroupingView",
     "_shadowView",
-    "_blobEnablementViewport"
+    "_blobEnablementViewport",
+    "_curtainView",
+    "_gainMapView"
   ];
   if (cls("SBSystemApertureContainerView")) {
     for (const c of views("SBSystemApertureContainerView")) {
+      clearBlackBackground(c, hideCurtain || hideGainMap, targetAlpha);
       for (const key of bgKeys) {
         try {
           const bg = c.valueForKey_(key);
@@ -191,28 +283,38 @@ function apply() {
           }
         } catch (_) {}
       }
-      // Also clear solid black backgroundColor on the container itself if present
-      try {
-        const UIColor = cls("UIColor");
-        if (UIColor) {
-          if (hideCurtain && targetAlpha <= 0.01) {
-            c.setBackgroundColor_(UIColor.clearColor());
-          }
-        }
-      } catch (_) {}
     }
   }
 
-  // 4. Safe scoped subtree walk ONLY inside SBSystemApertureWindow (never touches other UI!)
-  if (cls("SBSystemApertureWindow")) {
-    for (const win of views("SBSystemApertureWindow")) {
-      walkApertureSubtree(win, hideCurtain, hideGainMap, targetAlpha, 0);
+  // 4. Scan ALL Aperture / Curtain / GainMap windows (including SBSystemApertureCurtainWindow!)
+  const apertureWins = getAllApertureWindows();
+  const dumpLines = !didLogTree ? [] : null;
+
+  for (const win of apertureWins) {
+    const wName = safeClassName(win);
+    if (wName.includes("Curtain")) {
+      // Dedicated curtain window (only draws black connecting bridge, never Live Activities!)
+      setViewVisibility(win, hideCurtain, targetAlpha);
+    }
+    walkApertureSubtree(win, hideCurtain, hideGainMap, targetAlpha, 0, dumpLines);
+  }
+
+  if (!didLogTree) {
+    didLogTree = true;
+    log("ClearIsland v1.0.1: found " + apertureWins.length + " aperture window(s): " + apertureWins.map(safeClassName).join(", "));
+    if (dumpLines && dumpLines.length > 0) {
+      log("ClearIsland tree:\n" + dumpLines.join("\n"));
     }
   }
 }
 
-// Keep SpringBoard from re-showing the curtain or gain map during transitions
-for (const cname of ["_SBSystemApertureMagiciansCurtainView", "_SBGainMapView", "_SBSystemApertureGainMapView"]) {
+// Keep SpringBoard from re-showing curtain or gain map during transitions
+for (const cname of [
+  "_SBSystemApertureMagiciansCurtainView",
+  "SBSystemApertureMagiciansCurtainView",
+  "_SBGainMapView",
+  "_SBSystemApertureGainMapView"
+]) {
   if (!cls(cname)) continue;
   try {
     hook(cname, "setHidden:", (self, orig, hidden) => {
@@ -235,4 +337,4 @@ onSwitch(state => {
 });
 every(1.0, () => apply());
 
-log("ClearIsland loaded on " + (device && device.model ? device.model : "iPhone") + " iOS " + (device && device.system ? device.system : "27"));
+log("ClearIsland v1.0.1 ready on " + (device && device.model ? device.model : "iPhone") + " iOS " + (device && device.system ? device.system : "27"));
