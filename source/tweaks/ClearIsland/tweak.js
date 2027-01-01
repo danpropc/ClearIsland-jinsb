@@ -1,10 +1,13 @@
-// ClearIsland v1.0.1 for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)
-// Scans ALL SystemAperture / Curtain / GainMap windows & layers to remove the
-// black connecting pill while keeping Live Activities, Music, Timers, Calls alive.
+// ClearIsland v1.1.0 for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)
+// Targets the exact iOS 27.2.1 SBSystemApertureViewController backing ivars:
+//   - _containerBackgroundParent (solid black pill fill)
+//   - _containerSubBackgroundParent (pill outline / shadow)
+//   - _SBGainMapView & _SBSystemApertureMagiciansCurtainView
+// Keeps SBSystemApertureContainerView & all Live Activities 100% alive & interactive!
 
 let enabled = true;
-let didLogTree = false;
-const savedBgColors = new WeakMap();
+let loggedOnce = false;
+const touchedViews = new Set();
 
 function numPref(key, fallback) {
   const v = pref(key);
@@ -24,56 +27,6 @@ function safeClassName(obj) {
   }
 }
 
-function isProtectedContentView(name) {
-  return (
-    name.includes("Content") ||
-    name.includes("Element") ||
-    name.includes("Portal") ||
-    name.includes("Host") ||
-    name.includes("Scene") ||
-    name.includes("Activity") ||
-    name.includes("Label") ||
-    name.includes("Image") ||
-    name.includes("Symbol") ||
-    name.includes("Button") ||
-    name.includes("Text") ||
-    name.includes("Glyph") ||
-    name.includes("Package") ||
-    name.includes("Mica") ||
-    name.includes("Canvas") ||
-    name.includes("Video") ||
-    name.includes("Player")
-  );
-}
-
-function isBackgroundCandidate(name) {
-  return (
-    name.includes("Curtain") ||
-    name.includes("GainMap") ||
-    name.includes("Background") ||
-    name.includes("Backdrop") ||
-    name.includes("Shadow") ||
-    name.includes("KeyLine") ||
-    name.includes("Keyline") ||
-    name.includes("Platter") ||
-    name.includes("Border") ||
-    name.includes("Mask") ||
-    name.includes("Blur") ||
-    name.includes("Pill")
-  );
-}
-
-function isBlackColor(colorObj) {
-  if (!colorObj) return false;
-  try {
-    const desc = String(colorObj);
-    // Matches "UIExtendedGrayColorSpace 0 1", "UIDeviceWhiteColorSpace 0 1", "UIExtendedSRGBColorSpace 0 0 0 1", etc.
-    if (desc.includes("ColorSpace 0 1") || desc.includes("ColorSpace 0 0 0 1")) return true;
-    if (desc.includes("gray 0 ") || desc.includes(" 0 0 0 1")) return true;
-  } catch (_) {}
-  return false;
-}
-
 function getAllApertureWindows() {
   const result = [];
   const UIWindow = cls("UIWindow");
@@ -82,14 +35,7 @@ function getAllApertureWindows() {
     const allWins = UIWindow.allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, false);
     if (!allWins) return result;
     for (const w of allWins) {
-      const name = safeClassName(w);
-      if (
-        name.includes("Aperture") ||
-        name.includes("Curtain") ||
-        name.includes("GainMap") ||
-        name.includes("Island") ||
-        name.includes("Jindo")
-      ) {
+      if (safeClassName(w) === "SBSystemApertureWindow") {
         result.push(w);
       }
     }
@@ -115,15 +61,16 @@ function shouldHideNow() {
   return true;
 }
 
-function setViewVisibility(v, hide, targetAlpha) {
-  if (!v) return;
+function applyAlphaHidden(v, hide, targetAlpha) {
+  if (!v) return false;
   try {
     whenGone(v, "setHidden:", 0);
     whenGone(v, "setAlpha:", 1);
+    touchedViews.add(v);
     if (hide) {
       if (targetAlpha <= 0.01) {
-        if (!v.isHidden()) v.setHidden_(true);
         if (v.alpha() !== 0) v.setAlpha_(0);
+        if (!v.isHidden()) v.setHidden_(true);
       } else {
         if (v.isHidden()) v.setHidden_(false);
         if (Math.abs(v.alpha() - targetAlpha) > 0.01) v.setAlpha_(targetAlpha);
@@ -132,209 +79,174 @@ function setViewVisibility(v, hide, targetAlpha) {
       if (v.isHidden()) v.setHidden_(false);
       if (v.alpha() !== 1) v.setAlpha_(1);
     }
-  } catch (_) {}
-}
-
-function clearBlackBackground(v, hide, targetAlpha) {
-  if (!v) return;
-  const UIColor = cls("UIColor");
-  if (!UIColor) return;
-  try {
-    const cur = v.backgroundColor();
-    if (hide) {
-      if (isBlackColor(cur)) {
-        if (!savedBgColors.has(v)) savedBgColors.set(v, cur);
-        if (targetAlpha <= 0.01) {
-          v.setBackgroundColor_(UIColor.clearColor());
-        } else {
-          v.setBackgroundColor_(UIColor.colorWithWhite_alpha_(0.0, targetAlpha));
-        }
-      }
-    } else if (savedBgColors.has(v)) {
-      v.setBackgroundColor_(savedBgColors.get(v));
-      savedBgColors.delete(v);
-    }
-  } catch (_) {}
-}
-
-function walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth, dumpLines) {
-  if (!view || depth > 10) return;
-
-  const vName = safeClassName(view);
-  if (dumpLines && dumpLines.length < 36) {
-    let fStr = "";
-    try {
-      const f = view.frame();
-      if (Array.isArray(f) && f.length === 4) {
-        fStr = `[${Math.round(f[0])},${Math.round(f[1])},${Math.round(f[2])}x${Math.round(f[3])}]`;
-      }
-    } catch (_) {}
-    let bgStr = "";
-    try {
-      const bg = view.backgroundColor();
-      if (bg) bgStr = isBlackColor(bg) ? " bg=BLACK" : " bg=color";
-    } catch (_) {}
-    dumpLines.push(`${" ".repeat(depth)}${vName} ${fStr}${bgStr}`);
-  }
-
-  if (isProtectedContentView(vName)) return;
-
-  // Check black backgroundColor on generic container/wrapper views inside Aperture windows
-  if (depth > 0) {
-    clearBlackBackground(view, hideCurtain || hideGainMap, targetAlpha);
-  }
-
-  let subs = null;
-  try {
-    subs = view.subviews();
+    return true;
   } catch (_) {
-    return;
+    return false;
   }
-  if (!subs) return;
-
-  for (const sub of subs) {
-    const name = safeClassName(sub);
-    if (!name || isProtectedContentView(name)) {
-      continue;
-    }
-    if (name.includes("Curtain")) {
-      setViewVisibility(sub, hideCurtain, targetAlpha);
-      continue;
-    }
-    if (name.includes("GainMap")) {
-      setViewVisibility(sub, hideGainMap, targetAlpha);
-      continue;
-    }
-    if (isBackgroundCandidate(name)) {
-      setViewVisibility(sub, hideCurtain || hideGainMap, targetAlpha);
-      continue;
-    }
-    walkApertureSubtree(sub, hideCurtain, hideGainMap, targetAlpha, depth + 1, dumpLines);
-  }
-}
-
-// Hide keyLine outline cleanly on SBSystemApertureContainerView
-let turnKeyLine = null;
-if (cls("SBSystemApertureContainerView")) {
-  try {
-    turnKeyLine = always("SBSystemApertureContainerView", "keyLineStyle", 0);
-  } catch (_) {}
 }
 
 function apply() {
   const activeHide = shouldHideNow();
-  const hideCurtain = activeHide && boolPref("hideCurtain", true);
-  const hideGainMap = activeHide && boolPref("hideGainMap", true);
+  const hideBg = activeHide && boolPref("hideBackground", true);
+  const hideGain = activeHide && boolPref("hideGainMap", true);
   const hideOutline = activeHide && boolPref("hideOutline", true);
   const targetAlpha = numPref("bgAlpha", 0);
 
-  if (turnKeyLine) {
+  let vcBgCount = 0;
+  let gainCount = 0;
+  let curtainCount = 0;
+  let containerCount = 0;
+
+  // 1. Hide SBSystemApertureViewController's _containerBackgroundParent & _containerSubBackgroundParent
+  //    These are the EXACT 2 backing layers on iOS 27.2.1 that draw the black connecting pill & outline!
+  //    Live Activities live in SBSystemApertureContainerView (sibling), so they stay 100% untouched!
+  const wins = getAllApertureWindows();
+  for (const win of wins) {
+    let vc = null;
     try {
-      turnKeyLine(hideOutline);
+      vc = win.rootViewController();
     } catch (_) {}
-  }
 
-  // 1. Direct curtain classes
-  const curtainClasses = [
-    "_SBSystemApertureMagiciansCurtainView",
-    "SBSystemApertureMagiciansCurtainView",
-    "_SBSystemApertureCurtainView",
-    "SBSystemApertureCurtainView"
-  ];
-  for (const cname of curtainClasses) {
-    if (!cls(cname)) continue;
-    for (const v of views(cname)) {
-      setViewVisibility(v, hideCurtain, targetAlpha);
-    }
-  }
-
-  // 2. Direct GainMap classes
-  const gainMapClasses = [
-    "_SBGainMapView",
-    "_SBSystemApertureGainMapView",
-    "SBSystemApertureGainMapView",
-    "_SBSAGainMapView"
-  ];
-  for (const gname of gainMapClasses) {
-    if (!cls(gname)) continue;
-    for (const v of views(gname)) {
-      setViewVisibility(v, hideGainMap, targetAlpha);
-    }
-  }
-
-  // 3. Container background ivars
-  const bgKeys = [
-    "_backgroundView",
-    "_containerBackgroundParent",
-    "_backgroundGroupingView",
-    "_shadowView",
-    "_blobEnablementViewport",
-    "_curtainView",
-    "_gainMapView"
-  ];
-  if (cls("SBSystemApertureContainerView")) {
-    for (const c of views("SBSystemApertureContainerView")) {
-      clearBlackBackground(c, hideCurtain || hideGainMap, targetAlpha);
-      for (const key of bgKeys) {
+    if (vc) {
+      for (const key of ["_containerBackgroundParent", "containerBackgroundParent"]) {
         try {
-          const bg = c.valueForKey_(key);
-          if (bg && !isProtectedContentView(safeClassName(bg))) {
-            setViewVisibility(bg, hideCurtain || hideGainMap, targetAlpha);
+          const bgParent = vc.valueForKey_(key);
+          if (bgParent) {
+            if (applyAlphaHidden(bgParent, hideBg, targetAlpha)) vcBgCount++;
+            break;
+          }
+        } catch (_) {}
+      }
+      for (const key of ["_containerSubBackgroundParent", "containerSubBackgroundParent"]) {
+        try {
+          const subBgParent = vc.valueForKey_(key);
+          if (subBgParent) {
+            if (applyAlphaHidden(subBgParent, hideOutline, targetAlpha)) vcBgCount++;
+            break;
           }
         } catch (_) {}
       }
     }
+
+    // Also check if this SBSystemApertureWindow is the inert curtain-only window (no SBSystemApertureContainerView inside)
+    try {
+      let hasContainer = false;
+      const rootSubs = win.subviews();
+      if (rootSubs) {
+        const stack = [...rootSubs];
+        while (stack.length > 0) {
+          const cur = stack.pop();
+          const cn = safeClassName(cur);
+          if (cn === "SBSystemApertureContainerView") {
+            hasContainer = true;
+            break;
+          }
+          try {
+            const s = cur.subviews();
+            if (s) for (const ch of s) stack.push(ch);
+          } catch (_) {}
+        }
+      }
+      if (!hasContainer) {
+        // Inert curtain/gain-map overlay window: hide its inner pill view without affecting Live Activities
+        applyAlphaHidden(win, hideBg && hideGain, targetAlpha);
+      }
+    } catch (_) {}
   }
 
-  // 4. Scan ALL Aperture / Curtain / GainMap windows (including SBSystemApertureCurtainWindow!)
-  const apertureWins = getAllApertureWindows();
-  const dumpLines = !didLogTree ? [] : null;
-
-  for (const win of apertureWins) {
-    const wName = safeClassName(win);
-    if (wName.includes("Curtain")) {
-      // Dedicated curtain window (only draws black connecting bridge, never Live Activities!)
-      setViewVisibility(win, hideCurtain, targetAlpha);
+  // 2. Hide all _SBGainMapView instances (HDR black mask layer)
+  for (const gname of ["_SBGainMapView", "_SBSystemApertureGainMapView"]) {
+    if (!cls(gname)) continue;
+    for (const v of views(gname)) {
+      if (applyAlphaHidden(v, hideGain, targetAlpha)) gainCount++;
     }
-    walkApertureSubtree(win, hideCurtain, hideGainMap, targetAlpha, 0, dumpLines);
   }
 
-  if (!didLogTree) {
-    didLogTree = true;
-    log("ClearIsland v1.0.1: found " + apertureWins.length + " aperture window(s): " + apertureWins.map(safeClassName).join(", "));
-    if (dumpLines && dumpLines.length > 0) {
-      log("ClearIsland tree:\n" + dumpLines.join("\n"));
+  // 3. Hide all _SBSystemApertureMagiciansCurtainView instances (black bridge between Face ID & Camera)
+  for (const cname of ["_SBSystemApertureMagiciansCurtainView", "SBSystemApertureMagiciansCurtainView"]) {
+    if (!cls(cname)) continue;
+    for (const v of views(cname)) {
+      if (applyAlphaHidden(v, hideBg, targetAlpha)) curtainCount++;
     }
+  }
+
+  // 4. Keep SBSystemApertureContainerView non-opaque & clear background (NEVER hide the container itself!)
+  const UIColor = cls("UIColor");
+  if (cls("SBSystemApertureContainerView") && UIColor) {
+    for (const c of views("SBSystemApertureContainerView")) {
+      containerCount++;
+      try {
+        if (hideBg) {
+          c.setOpaque_(false);
+          c.setBackgroundColor_(targetAlpha <= 0.01 ? UIColor.clearColor() : UIColor.colorWithWhite_alpha_(0.0, targetAlpha));
+        } else {
+          c.setBackgroundColor_(UIColor.blackColor());
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (!loggedOnce) {
+    loggedOnce = true;
+    log(`ClearIsland v1.1.0 ON: ${wins.length} window(s), ${vcBgCount} VC backing(s), ${gainCount} gainMap(s), ${curtainCount} curtain(s), ${containerCount} container(s)`);
   }
 }
 
-// Keep SpringBoard from re-showing curtain or gain map during transitions
-for (const cname of [
-  "_SBSystemApertureMagiciansCurtainView",
-  "SBSystemApertureMagiciansCurtainView",
-  "_SBGainMapView",
-  "_SBSystemApertureGainMapView"
-]) {
-  if (!cls(cname)) continue;
+// Hooks to prevent SpringBoard from restoring black fill during animations / Live Activity transitions
+if (cls("_SBGainMapView")) {
   try {
-    hook(cname, "setHidden:", (self, orig, hidden) => {
-      const isGain = cname.includes("GainMap");
-      const wantHide = shouldHideNow() && (isGain ? boolPref("hideGainMap", true) : boolPref("hideCurtain", true));
-      const targetAlpha = numPref("bgAlpha", 0);
-      if (wantHide && targetAlpha <= 0.01) {
-        return orig(true);
+    hook("_SBGainMapView", "didMoveToWindow", (self, orig) => {
+      orig();
+      if (shouldHideNow() && boolPref("hideGainMap", true)) {
+        applyAlphaHidden(self, true, numPref("bgAlpha", 0));
       }
-      return orig(hidden);
+    });
+  } catch (_) {}
+}
+
+if (cls("_SBSystemApertureMagiciansCurtainView")) {
+  try {
+    hook("_SBSystemApertureMagiciansCurtainView", "didMoveToWindow", (self, orig) => {
+      orig();
+      if (shouldHideNow() && boolPref("hideBackground", true)) {
+        applyAlphaHidden(self, true, numPref("bgAlpha", 0));
+      }
+    });
+  } catch (_) {}
+}
+
+if (cls("SBSystemApertureContainerView")) {
+  try {
+    hook("SBSystemApertureContainerView", "setBackgroundColor:", (self, orig, color) => {
+      if (shouldHideNow() && boolPref("hideBackground", true)) {
+        const UIColor = cls("UIColor");
+        const a = numPref("bgAlpha", 0);
+        if (UIColor) {
+          return orig(a <= 0.01 ? UIColor.clearColor() : UIColor.colorWithWhite_alpha_(0.0, a));
+        }
+      }
+      return orig(color);
+    });
+    hook("SBSystemApertureContainerView", "setOpaque:", (self, orig, opaque) => {
+      if (shouldHideNow() && boolPref("hideBackground", true)) {
+        return orig(false);
+      }
+      return orig(opaque);
     });
   } catch (_) {}
 }
 
 apply();
-onPrefs(() => apply());
-onSwitch(state => {
-  enabled = state;
+onPrefs(() => {
+  loggedOnce = false;
   apply();
 });
-every(1.0, () => apply());
-
-log("ClearIsland v1.0.1 ready on " + (device && device.model ? device.model : "iPhone") + " iOS " + (device && device.system ? device.system : "27"));
+onSwitch(state => {
+  enabled = state;
+  loggedOnce = false;
+  apply();
+  if (!state) {
+    log("ClearIsland v1.1.0 OFF: đã khôi phục nền đen Dynamic Island.");
+  }
+});
+every(0.6, () => apply());

@@ -1,0 +1,49 @@
+{
+ "id": "com.danpropc.clearisland",
+ "name": "ClearIsland",
+ "version": "1.1.0",
+ "author": "danpropc",
+ "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) mà vẫn giữ nguyên 100% Live Activities, nhạc, thông báo và mọi hoạt động chạy trên đó.",
+ "section": "Dynamic Island",
+ "only": "bar",
+ "prefs": [
+  {
+   "key": "hideBackground",
+   "title": "Tắt nền đen nối liền (Background & Curtain)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "hideGainMap",
+   "title": "Tắt lớp đen HDR (GainMap)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "hideOutline",
+   "title": "Tắt viền & bóng mờ (SubBackground)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "onlyWhenIdle",
+   "title": "Chỉ tắt khi không có hoạt động",
+   "kind": "switch",
+   "default": false
+  },
+  {
+   "key": "bgAlpha",
+   "title": "Độ mờ nền đen (0 = trong suốt hẳn)",
+   "kind": "slider",
+   "min": 0,
+   "max": 1,
+   "step": 0.05,
+   "default": 0
+  },
+  {
+   "title": "Tắt nền đen của SBSystemApertureViewController (containerBackgroundParent, containerSubBackgroundParent), GainMap và Curtain nhưng giữ nguyên SBSystemApertureContainerView cho Live Activities. Lưu ý: nên tắt GlassIsland/LiquidIsland nếu đang bật để tránh xung đột.",
+   "kind": "note"
+  }
+ ],
+ "script": "// ClearIsland v1.1.0 for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)\n// Targets the exact iOS 27.2.1 SBSystemApertureViewController backing ivars:\n//   - _containerBackgroundParent (solid black pill fill)\n//   - _containerSubBackgroundParent (pill outline / shadow)\n//   - _SBGainMapView & _SBSystemApertureMagiciansCurtainView\n// Keeps SBSystemApertureContainerView & all Live Activities 100% alive & interactive!\n\nlet enabled = true;\nlet loggedOnce = false;\nconst touchedViews = new Set();\n\nfunction numPref(key, fallback) {\n  const v = pref(key);\n  return typeof v === \"number\" && !Number.isNaN(v) ? v : fallback;\n}\n\nfunction boolPref(key, fallback) {\n  const v = pref(key);\n  return typeof v === \"boolean\" ? v : fallback;\n}\n\nfunction safeClassName(obj) {\n  try {\n    return String(obj.class());\n  } catch (_) {\n    return \"\";\n  }\n}\n\nfunction getAllApertureWindows() {\n  const result = [];\n  const UIWindow = cls(\"UIWindow\");\n  if (!UIWindow) return result;\n  try {\n    const allWins = UIWindow.allWindowsIncludingInternalWindows_onlyVisibleWindows_(true, false);\n    if (!allWins) return result;\n    for (const w of allWins) {\n      if (safeClassName(w) === \"SBSystemApertureWindow\") {\n        result.push(w);\n      }\n    }\n  } catch (_) {}\n  return result;\n}\n\nfunction isApertureActive() {\n  try {\n    for (const c of views(\"SBSystemApertureContainerView\")) {\n      const f = c.frame();\n      if (Array.isArray(f) && f.length === 4) {\n        if (f[2] > 142 || f[3] > 48) return true;\n      }\n    }\n  } catch (_) {}\n  return false;\n}\n\nfunction shouldHideNow() {\n  if (!enabled) return false;\n  if (boolPref(\"onlyWhenIdle\", false) && isApertureActive()) return false;\n  return true;\n}\n\nfunction applyAlphaHidden(v, hide, targetAlpha) {\n  if (!v) return false;\n  try {\n    whenGone(v, \"setHidden:\", 0);\n    whenGone(v, \"setAlpha:\", 1);\n    touchedViews.add(v);\n    if (hide) {\n      if (targetAlpha <= 0.01) {\n        if (v.alpha() !== 0) v.setAlpha_(0);\n        if (!v.isHidden()) v.setHidden_(true);\n      } else {\n        if (v.isHidden()) v.setHidden_(false);\n        if (Math.abs(v.alpha() - targetAlpha) > 0.01) v.setAlpha_(targetAlpha);\n      }\n    } else {\n      if (v.isHidden()) v.setHidden_(false);\n      if (v.alpha() !== 1) v.setAlpha_(1);\n    }\n    return true;\n  } catch (_) {\n    return false;\n  }\n}\n\nfunction apply() {\n  const activeHide = shouldHideNow();\n  const hideBg = activeHide && boolPref(\"hideBackground\", true);\n  const hideGain = activeHide && boolPref(\"hideGainMap\", true);\n  const hideOutline = activeHide && boolPref(\"hideOutline\", true);\n  const targetAlpha = numPref(\"bgAlpha\", 0);\n\n  let vcBgCount = 0;\n  let gainCount = 0;\n  let curtainCount = 0;\n  let containerCount = 0;\n\n  // 1. Hide SBSystemApertureViewController's _containerBackgroundParent & _containerSubBackgroundParent\n  //    These are the EXACT 2 backing layers on iOS 27.2.1 that draw the black connecting pill & outline!\n  //    Live Activities live in SBSystemApertureContainerView (sibling), so they stay 100% untouched!\n  const wins = getAllApertureWindows();\n  for (const win of wins) {\n    let vc = null;\n    try {\n      vc = win.rootViewController();\n    } catch (_) {}\n\n    if (vc) {\n      for (const key of [\"_containerBackgroundParent\", \"containerBackgroundParent\"]) {\n        try {\n          const bgParent = vc.valueForKey_(key);\n          if (bgParent) {\n            if (applyAlphaHidden(bgParent, hideBg, targetAlpha)) vcBgCount++;\n            break;\n          }\n        } catch (_) {}\n      }\n      for (const key of [\"_containerSubBackgroundParent\", \"containerSubBackgroundParent\"]) {\n        try {\n          const subBgParent = vc.valueForKey_(key);\n          if (subBgParent) {\n            if (applyAlphaHidden(subBgParent, hideOutline, targetAlpha)) vcBgCount++;\n            break;\n          }\n        } catch (_) {}\n      }\n    }\n\n    // Also check if this SBSystemApertureWindow is the inert curtain-only window (no SBSystemApertureContainerView inside)\n    try {\n      let hasContainer = false;\n      const rootSubs = win.subviews();\n      if (rootSubs) {\n        const stack = [...rootSubs];\n        while (stack.length > 0) {\n          const cur = stack.pop();\n          const cn = safeClassName(cur);\n          if (cn === \"SBSystemApertureContainerView\") {\n            hasContainer = true;\n            break;\n          }\n          try {\n            const s = cur.subviews();\n            if (s) for (const ch of s) stack.push(ch);\n          } catch (_) {}\n        }\n      }\n      if (!hasContainer) {\n        // Inert curtain/gain-map overlay window: hide its inner pill view without affecting Live Activities\n        applyAlphaHidden(win, hideBg && hideGain, targetAlpha);\n      }\n    } catch (_) {}\n  }\n\n  // 2. Hide all _SBGainMapView instances (HDR black mask layer)\n  for (const gname of [\"_SBGainMapView\", \"_SBSystemApertureGainMapView\"]) {\n    if (!cls(gname)) continue;\n    for (const v of views(gname)) {\n      if (applyAlphaHidden(v, hideGain, targetAlpha)) gainCount++;\n    }\n  }\n\n  // 3. Hide all _SBSystemApertureMagiciansCurtainView instances (black bridge between Face ID & Camera)\n  for (const cname of [\"_SBSystemApertureMagiciansCurtainView\", \"SBSystemApertureMagiciansCurtainView\"]) {\n    if (!cls(cname)) continue;\n    for (const v of views(cname)) {\n      if (applyAlphaHidden(v, hideBg, targetAlpha)) curtainCount++;\n    }\n  }\n\n  // 4. Keep SBSystemApertureContainerView non-opaque & clear background (NEVER hide the container itself!)\n  const UIColor = cls(\"UIColor\");\n  if (cls(\"SBSystemApertureContainerView\") && UIColor) {\n    for (const c of views(\"SBSystemApertureContainerView\")) {\n      containerCount++;\n      try {\n        if (hideBg) {\n          c.setOpaque_(false);\n          c.setBackgroundColor_(targetAlpha <= 0.01 ? UIColor.clearColor() : UIColor.colorWithWhite_alpha_(0.0, targetAlpha));\n        } else {\n          c.setBackgroundColor_(UIColor.blackColor());\n        }\n      } catch (_) {}\n    }\n  }\n\n  if (!loggedOnce) {\n    loggedOnce = true;\n    log(`ClearIsland v1.1.0 ON: ${wins.length} window(s), ${vcBgCount} VC backing(s), ${gainCount} gainMap(s), ${curtainCount} curtain(s), ${containerCount} container(s)`);\n  }\n}\n\n// Hooks to prevent SpringBoard from restoring black fill during animations / Live Activity transitions\nif (cls(\"_SBGainMapView\")) {\n  try {\n    hook(\"_SBGainMapView\", \"didMoveToWindow\", (self, orig) => {\n      orig();\n      if (shouldHideNow() && boolPref(\"hideGainMap\", true)) {\n        applyAlphaHidden(self, true, numPref(\"bgAlpha\", 0));\n      }\n    });\n  } catch (_) {}\n}\n\nif (cls(\"_SBSystemApertureMagiciansCurtainView\")) {\n  try {\n    hook(\"_SBSystemApertureMagiciansCurtainView\", \"didMoveToWindow\", (self, orig) => {\n      orig();\n      if (shouldHideNow() && boolPref(\"hideBackground\", true)) {\n        applyAlphaHidden(self, true, numPref(\"bgAlpha\", 0));\n      }\n    });\n  } catch (_) {}\n}\n\nif (cls(\"SBSystemApertureContainerView\")) {\n  try {\n    hook(\"SBSystemApertureContainerView\", \"setBackgroundColor:\", (self, orig, color) => {\n      if (shouldHideNow() && boolPref(\"hideBackground\", true)) {\n        const UIColor = cls(\"UIColor\");\n        const a = numPref(\"bgAlpha\", 0);\n        if (UIColor) {\n          return orig(a <= 0.01 ? UIColor.clearColor() : UIColor.colorWithWhite_alpha_(0.0, a));\n        }\n      }\n      return orig(color);\n    });\n    hook(\"SBSystemApertureContainerView\", \"setOpaque:\", (self, orig, opaque) => {\n      if (shouldHideNow() && boolPref(\"hideBackground\", true)) {\n        return orig(false);\n      }\n      return orig(opaque);\n    });\n  } catch (_) {}\n}\n\napply();\nonPrefs(() => {\n  loggedOnce = false;\n  apply();\n});\nonSwitch(state => {\n  enabled = state;\n  loggedOnce = false;\n  apply();\n  if (!state) {\n    log(\"ClearIsland v1.1.0 OFF: đã khôi phục nền đen Dynamic Island.\");\n  }\n});\nevery(0.6, () => apply());\n"
+}

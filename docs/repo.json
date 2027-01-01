@@ -5,13 +5,13 @@
   {
    "id": "com.danpropc.clearisland",
    "name": "ClearIsland",
-   "version": "1.0.1",
+   "version": "1.1.0",
    "author": "danpropc",
-   "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) nhưng vẫn giữ nguyên toàn bộ Live Activities và các hoạt động chạy trên đó.",
+   "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) mà vẫn giữ nguyên 100% Live Activities, nhạc, thông báo và mọi hoạt động chạy trên đó.",
    "section": "Dynamic Island",
    "only": "bar",
-   "file": "packages/com.danpropc.clearisland-1.0.1.json",
-   "sha256": "bcdb12c3e9433b6a3efcfa8ef6088c35880c077abd9ee87742801e44613e204c",
+   "file": "packages/com.danpropc.clearisland-1.1.0.json",
+   "sha256": "e34ba7e4e2bdeea0edcfce73118fc87584217ad9594d5c7ab69327bfd355f333",
    "icon": "icons/com.danpropc.clearisland.png"
   }
  ],

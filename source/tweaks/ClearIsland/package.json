@@ -1,33 +1,33 @@
 {
   "id": "com.danpropc.clearisland",
   "name": "ClearIsland",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "author": "danpropc",
   "section": "Dynamic Island",
-  "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) nhưng vẫn giữ nguyên toàn bộ Live Activities và các hoạt động chạy trên đó.",
+  "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) mà vẫn giữ nguyên 100% Live Activities, nhạc, thông báo và mọi hoạt động chạy trên đó.",
   "only": "bar",
   "prefs": [
     {
-      "key": "hideCurtain",
-      "title": "Ẩn thanh đen nối liền (Curtain)",
+      "key": "hideBackground",
+      "title": "Tắt nền đen nối liền (Background & Curtain)",
       "kind": "switch",
       "default": true
     },
     {
       "key": "hideGainMap",
-      "title": "Ẩn nền đen HDR (GainMap)",
+      "title": "Tắt lớp đen HDR (GainMap)",
       "kind": "switch",
       "default": true
     },
     {
       "key": "hideOutline",
-      "title": "Ẩn viền sáng (KeyLine)",
+      "title": "Tắt viền & bóng mờ (SubBackground)",
       "kind": "switch",
       "default": true
     },
     {
       "key": "onlyWhenIdle",
-      "title": "Chỉ ẩn khi không có hoạt động",
+      "title": "Chỉ tắt khi không có hoạt động",
       "kind": "switch",
       "default": false
     },
@@ -41,7 +41,7 @@
       "default": 0
     },
     {
-      "title": "Tắt hẳn nền đen nối giữa Face ID và Camera mà không tắt nhạc, hẹn giờ, cuộc gọi hay Live Activities. Thay đổi có hiệu lực ngay lập tức.",
+      "title": "Tắt nền đen của SBSystemApertureViewController (containerBackgroundParent, containerSubBackgroundParent), GainMap và Curtain nhưng giữ nguyên SBSystemApertureContainerView cho Live Activities. Lưu ý: nên tắt GlassIsland/LiquidIsland nếu đang bật để tránh xung đột.",
       "kind": "note"
     }
   ]
