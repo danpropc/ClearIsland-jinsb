@@ -1,0 +1,49 @@
+{
+ "id": "com.danpropc.clearisland",
+ "name": "ClearIsland",
+ "version": "1.0.0",
+ "author": "danpropc",
+ "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) nhưng vẫn giữ nguyên toàn bộ Live Activities và các hoạt động chạy trên đó.",
+ "section": "Dynamic Island",
+ "only": "bar",
+ "prefs": [
+  {
+   "key": "hideCurtain",
+   "title": "Ẩn thanh đen nối liền (Curtain)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "hideGainMap",
+   "title": "Ẩn nền đen HDR (GainMap)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "hideOutline",
+   "title": "Ẩn viền sáng (KeyLine)",
+   "kind": "switch",
+   "default": true
+  },
+  {
+   "key": "onlyWhenIdle",
+   "title": "Chỉ ẩn khi không có hoạt động",
+   "kind": "switch",
+   "default": false
+  },
+  {
+   "key": "bgAlpha",
+   "title": "Độ mờ nền đen (0 = trong suốt hẳn)",
+   "kind": "slider",
+   "min": 0,
+   "max": 1,
+   "step": 0.05,
+   "default": 0
+  },
+  {
+   "title": "Tắt hẳn nền đen nối giữa Face ID và Camera mà không tắt nhạc, hẹn giờ, cuộc gọi hay Live Activities. Thay đổi có hiệu lực ngay lập tức.",
+   "kind": "note"
+  }
+ ],
+ "script": "// ClearIsland for jinsb (iOS 27.0 – 27.2.1, iPhone 16 Pro Max)\n// Removes the black connecting background of Dynamic Island while keeping\n// all Live Activities, Now Playing, Timers, Calls, and interactive content alive.\n\nlet enabled = true;\n\nfunction numPref(key, fallback) {\n  const v = pref(key);\n  return typeof v === \"number\" && !Number.isNaN(v) ? v : fallback;\n}\n\nfunction boolPref(key, fallback) {\n  const v = pref(key);\n  return typeof v === \"boolean\" ? v : fallback;\n}\n\nfunction safeClassName(obj) {\n  try {\n    return String(obj.class());\n  } catch (_) {\n    return \"\";\n  }\n}\n\nfunction isProtectedContentView(name) {\n  return (\n    name.includes(\"Content\") ||\n    name.includes(\"Element\") ||\n    name.includes(\"Portal\") ||\n    name.includes(\"Host\") ||\n    name.includes(\"Scene\") ||\n    name.includes(\"Activity\") ||\n    name.includes(\"Label\") ||\n    name.includes(\"Image\") ||\n    name.includes(\"Symbol\") ||\n    name.includes(\"Button\") ||\n    name.includes(\"Text\") ||\n    name.includes(\"Glyph\")\n  );\n}\n\nfunction isBackgroundCandidate(name) {\n  return (\n    name.includes(\"Curtain\") ||\n    name.includes(\"GainMap\") ||\n    name.includes(\"Background\") ||\n    name.includes(\"Backdrop\") ||\n    name.includes(\"Shadow\") ||\n    name.includes(\"KeyLine\") ||\n    name.includes(\"Keyline\") ||\n    name.includes(\"Platter\") ||\n    name.includes(\"Border\")\n  );\n}\n\nfunction isApertureActive() {\n  // Detect whether any SBSystemApertureContainerView is currently expanded beyond idle pill (~126x37pt)\n  try {\n    for (const c of views(\"SBSystemApertureContainerView\")) {\n      const f = c.frame();\n      if (Array.isArray(f) && f.length === 4) {\n        if (f[2] > 140 || f[3] > 46) return true;\n      }\n    }\n  } catch (_) {}\n  return false;\n}\n\nfunction shouldHideNow() {\n  if (!enabled) return false;\n  if (boolPref(\"onlyWhenIdle\", false) && isApertureActive()) return false;\n  return true;\n}\n\nfunction setViewVisibility(v, hide, targetAlpha) {\n  if (!v) return;\n  try {\n    whenGone(v, \"setHidden:\", 0);\n    whenGone(v, \"setAlpha:\", 1);\n    if (hide) {\n      if (targetAlpha <= 0.01) {\n        if (!v.isHidden()) v.setHidden_(true);\n        if (v.alpha() !== 0) v.setAlpha_(0);\n      } else {\n        if (v.isHidden()) v.setHidden_(false);\n        if (Math.abs(v.alpha() - targetAlpha) > 0.01) v.setAlpha_(targetAlpha);\n      }\n    } else {\n      if (v.isHidden()) v.setHidden_(false);\n      if (v.alpha() !== 1) v.setAlpha_(1);\n    }\n  } catch (_) {}\n}\n\nfunction walkApertureSubtree(view, hideCurtain, hideGainMap, targetAlpha, depth) {\n  if (!view || depth > 8) return;\n  let subs = null;\n  try {\n    subs = view.subviews();\n  } catch (_) {\n    return;\n  }\n  if (!subs) return;\n\n  for (const sub of subs) {\n    const name = safeClassName(sub);\n    if (!name || isProtectedContentView(name)) {\n      continue;\n    }\n\n    if (name.includes(\"Curtain\")) {\n      setViewVisibility(sub, hideCurtain, targetAlpha);\n      continue;\n    }\n    if (name.includes(\"GainMap\")) {\n      setViewVisibility(sub, hideGainMap, targetAlpha);\n      continue;\n    }\n    if (isBackgroundCandidate(name)) {\n      setViewVisibility(sub, hideCurtain || hideGainMap, targetAlpha);\n      continue;\n    }\n\n    // Recurse into generic wrapper views inside SBSystemApertureWindow only\n    walkApertureSubtree(sub, hideCurtain, hideGainMap, targetAlpha, depth + 1);\n  }\n}\n\n// Fast zero-overhead keyLineStyle hook (hides glowing outline around pill)\nlet turnKeyLine = null;\nif (cls(\"SBSystemApertureContainerView\")) {\n  try {\n    turnKeyLine = always(\"SBSystemApertureContainerView\", \"keyLineStyle\", 0);\n  } catch (_) {}\n}\n\nfunction apply() {\n  const activeHide = shouldHideNow();\n  const hideCurtain = activeHide && boolPref(\"hideCurtain\", true);\n  const hideGainMap = activeHide && boolPref(\"hideGainMap\", true);\n  const hideOutline = activeHide && boolPref(\"hideOutline\", true);\n  const targetAlpha = numPref(\"bgAlpha\", 0);\n\n  if (turnKeyLine) {\n    try {\n      turnKeyLine(hideOutline);\n    } catch (_) {}\n  }\n\n  // 1. Direct curtain views (the black bridge connecting Face ID & camera)\n  const curtainClasses = [\n    \"_SBSystemApertureMagiciansCurtainView\",\n    \"SBSystemApertureMagiciansCurtainView\",\n    \"_SBSystemApertureCurtainView\"\n  ];\n  for (const cname of curtainClasses) {\n    if (!cls(cname)) continue;\n    for (const v of views(cname)) {\n      setViewVisibility(v, hideCurtain, targetAlpha);\n    }\n  }\n\n  // 2. Direct GainMap views (HDR black mask layer behind Dynamic Island)\n  const gainMapClasses = [\n    \"_SBGainMapView\",\n    \"_SBSystemApertureGainMapView\",\n    \"SBSystemApertureGainMapView\"\n  ];\n  for (const gname of gainMapClasses) {\n    if (!cls(gname)) continue;\n    for (const v of views(gname)) {\n      setViewVisibility(v, hideGainMap, targetAlpha);\n    }\n  }\n\n  // 3. Container background ivars on SBSystemApertureContainerView & SBSystemApertureViewController\n  const bgKeys = [\n    \"_backgroundView\",\n    \"_containerBackgroundParent\",\n    \"_backgroundGroupingView\",\n    \"_shadowView\",\n    \"_blobEnablementViewport\"\n  ];\n  if (cls(\"SBSystemApertureContainerView\")) {\n    for (const c of views(\"SBSystemApertureContainerView\")) {\n      for (const key of bgKeys) {\n        try {\n          const bg = c.valueForKey_(key);\n          if (bg && !isProtectedContentView(safeClassName(bg))) {\n            setViewVisibility(bg, hideCurtain || hideGainMap, targetAlpha);\n          }\n        } catch (_) {}\n      }\n      // Also clear solid black backgroundColor on the container itself if present\n      try {\n        const UIColor = cls(\"UIColor\");\n        if (UIColor) {\n          if (hideCurtain && targetAlpha <= 0.01) {\n            c.setBackgroundColor_(UIColor.clearColor());\n          }\n        }\n      } catch (_) {}\n    }\n  }\n\n  // 4. Safe scoped subtree walk ONLY inside SBSystemApertureWindow (never touches other UI!)\n  if (cls(\"SBSystemApertureWindow\")) {\n    for (const win of views(\"SBSystemApertureWindow\")) {\n      walkApertureSubtree(win, hideCurtain, hideGainMap, targetAlpha, 0);\n    }\n  }\n}\n\n// Keep SpringBoard from re-showing the curtain or gain map during transitions\nfor (const cname of [\"_SBSystemApertureMagiciansCurtainView\", \"_SBGainMapView\", \"_SBSystemApertureGainMapView\"]) {\n  if (!cls(cname)) continue;\n  try {\n    hook(cname, \"setHidden:\", (self, orig, hidden) => {\n      const isGain = cname.includes(\"GainMap\");\n      const wantHide = shouldHideNow() && (isGain ? boolPref(\"hideGainMap\", true) : boolPref(\"hideCurtain\", true));\n      const targetAlpha = numPref(\"bgAlpha\", 0);\n      if (wantHide && targetAlpha <= 0.01) {\n        return orig(true);\n      }\n      return orig(hidden);\n    });\n  } catch (_) {}\n}\n\napply();\nonPrefs(() => apply());\nonSwitch(state => {\n  enabled = state;\n  apply();\n});\nevery(1.0, () => apply());\n\nlog(\"ClearIsland loaded on \" + (device && device.model ? device.model : \"iPhone\") + \" iOS \" + (device && device.system ? device.system : \"27\"));\n"
+}

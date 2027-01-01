@@ -1,0 +1,19 @@
+{
+ "name": "danpropc jinsb Source",
+ "description": "Tweak cho jinsb trên iOS 27.0 – 27.2.1 (iPhone 16 Pro Max).",
+ "packages": [
+  {
+   "id": "com.danpropc.clearisland",
+   "name": "ClearIsland",
+   "version": "1.0.0",
+   "author": "danpropc",
+   "description": "Tắt phần nền đen nối liền Dynamic Island trên iPhone 16 Pro Max (iOS 27.0–27.2.1) nhưng vẫn giữ nguyên toàn bộ Live Activities và các hoạt động chạy trên đó.",
+   "section": "Dynamic Island",
+   "only": "bar",
+   "file": "packages/com.danpropc.clearisland-1.0.0.json",
+   "sha256": "28b0c8770398d83cb30fcdfe874eddf8ec74a9329259a893e0b9adb1135f39f7",
+   "icon": "icons/com.danpropc.clearisland.png"
+  }
+ ],
+ "icon": "icon.png"
+}
